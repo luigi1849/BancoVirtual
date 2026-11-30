@@ -110,36 +110,43 @@ const dueOf=(c,k)=>dateIn(c.dueDay>c.cutDay?k:k+1,c.dueDay);
 const nOf=b=>b.msi>1?b.msi:1;
 function cycleDue(c,k){let t=0;(c.buys||[]).forEach(b=>{const ci=cycleOf(c,b.d),n=nOf(b);if(k>=ci&&k<ci+n)t+=b.amt/n;});return r2(t);}
 function activeK(c){if(!hasDates(c))return null;const T=todayD(),k0=T.getFullYear()*12+T.getMonth();return T>=cutOf(c,k0)?k0:k0-1;}
-function dispK(c){const k=activeK(c);return k===null?null:(c.paidCycle>=k?k+1:k);}
+const kn=(c,k)=>!!(c.base&&c.base[k]!==undefined)||cycleDue(c,k)>0||!!(c.pay&&c.pay[k])||c.paidCycle>=k;
+const amtOf=(c,k)=>r2(((c.base&&c.base[k])||0)+cycleDue(c,k)-((c.pay&&c.pay[k])||0));
+const paidK=(c,k)=>c.paidCycle>=k||(kn(c,k)&&amtOf(c,k)<=0);
+function dispK(c){const k=activeK(c);return k===null?null:(paidK(c,k)?k+1:k);}
 function monthDebt(c){
   const K=activeK(c);if(K===null)return null;
-  const k=dispK(c),cur=k>K;
-  if(c.paidCycle>=k)return {k,amt:0,paid:true,cur};
-  const man=!!(c.rest&&c.rest.k===k);
-  return {k,amt:man?c.rest.amt:cycleDue(c,k),paid:false,man,cur};
+  const k=dispK(c);
+  return {k,amt:amtOf(c,k),paid:paidK(c,k),cur:k>K,known:kn(c,k)};
+}
+function applyPay(c,d,a){
+  c.pay=c.pay||{};let rem=a;
+  for(let j=d;j<d+60&&rem>0;j++){const need=Math.max(0,amtOf(c,j)),t=r2(Math.min(rem,need));if(t>0){c.pay[j]=r2((c.pay[j]||0)+t);rem=r2(rem-t);}}
+  if(rem>0)c.pay[d+1]=r2((c.pay[d+1]||0)+rem);
 }
 function mdLine(c){
   const m=monthDebt(c);
   if(!m)return `<div class="tiny" style="color:var(--soft);margin-top:4px">Deuda del mes: agrega las fechas de corte y pago para verla.</div>`;
-  const none=!m.paid&&!m.cur&&m.amt<=0;
-  const ttl=m.cur?'Deuda del nuevo mes':'Deuda del mes a pagar';
-  const sub=m.paid?`Pagada. Cuando llegue el corte del ${fdate(cutOf(c,m.k))} pasará a la deuda del siguiente mes.`:m.cur?`Mes en curso: corta el ${fdate(cutOf(c,m.k))} y se va sumando con tus compras.`:none?'Escribe abajo cuánto falta pagar este mes.':`Fecha límite: ${fdate(dueOf(c,m.k))}`;
-  return `<div class="line" style="border:0;padding:6px 0 0"><span>${ttl} · corte del ${fdate(cutOf(c,m.k))}</span><b class="${m.paid?'pos':none?'':'neg'}">${m.paid?'Pagada':none?'Sin dato':money(m.amt)}</b></div><div class="tiny" style="color:var(--soft)">${sub}</div>`;
+  const none=!m.paid&&!m.cur&&!m.known,cr=m.amt<0;
+  const val=m.paid?(cr?`A favor ${money(-m.amt)}`:'Pagada'):none?'Sin dato':money(m.amt);
+  const sub=m.paid?(cr?`Saldo a favor: se resta de las compras de este mes. Corta el ${fdate(cutOf(c,m.k))}.`:`Pagada. Cuando llegue el corte del ${fdate(cutOf(c,m.k))} pasará a la deuda del siguiente mes.`):m.cur?`Mes en curso: corta el ${fdate(cutOf(c,m.k))} y se va sumando con tus compras.`:none?'Escribe abajo cuánto falta pagar este mes.':`Fecha límite: ${fdate(dueOf(c,m.k))}`;
+  const nx=!m.cur&&!m.paid?`<div class="tiny" style="color:var(--soft)">Mes en curso (corte del ${fdate(cutOf(c,m.k+1))}), con tus compras nuevas: <b>${money(amtOf(c,m.k+1))}</b></div>`:'';
+  return `<div class="line" style="border:0;padding:6px 0 0"><span>${m.cur?'Deuda del nuevo mes':'Deuda del mes a pagar'} · corte del ${fdate(cutOf(c,m.k))}</span><b class="${m.paid?'pos':none?'':'neg'}">${val}</b></div><div class="tiny" style="color:var(--soft)">${sub}</div>${nx}`;
 }
 function alertOf(c){
-  const k=activeK(c);if(k===null||c.paidCycle>=k||c.debt<=0)return null;
+  const k=activeK(c);if(k===null||paidK(c,k)||c.debt<=0)return null;
   const left=Math.round((dueOf(c,k)-todayD())/DAY);
   return {k,left,lv:left<=3?'r':left<=7?'o':'g'};
 }
 function alerts(){
   return S.cards.map(c=>{
     const a=alertOf(c);if(!a)return '';
-    const n=esc(c.name),df=fdate(dueOf(c,a.k)),due=cycleDue(c,a.k);
+    const n=esc(c.name),df=fdate(dueOf(c,a.k)),due=amtOf(c,a.k);
     let t=a.lv==='g'?`Tu tarjeta <b>${n}</b> ya cortó. Debes pagarla antes del <b>${df}</b>.`
       :a.lv==='o'?`Se acerca la fecha límite de <b>${n}</b>: <b>${df}</b> (faltan ${a.left} días).`
       :a.left<0?`⚠ <b>¡Pago vencido!</b> ${n} venció hace ${-a.left} día(s). Paga lo antes posible para evitar intereses y recargos.`
       :`⚠ <b>¡Atención!</b> La fecha límite de ${n} es ${a.left===0?'<b>hoy</b>':a.left===1?'<b>mañana</b>':'en <b>'+a.left+' días</b>'} (${df}). Paga ya para evitar intereses.`;
-    t+=c.rest&&c.rest.k===a.k?` Te faltan <b>${money(c.rest.amt)}</b> de tu pago del mes.`:due>0?` Pago del mes: <b>${money(due)}</b>.`:'';
+    t+=due>0?` Deuda del mes: <b>${money(due)}</b>.`:'';
     return `<div class="al ${a.lv}" role="button" onclick="go('pay1')">${t}<div class="tiny" style="margin-top:4px;color:var(--soft)">Toca para pagar con el ahorro de la tarjeta</div></div>`;
   }).join('');
 }
@@ -305,7 +312,17 @@ function payFromSaved(id,to){
   if(a<=0){go(to==='menu'?'pay1':to,{},{k:'err',t:'No hay ahorro o deuda para aplicar.'});return;}
   c.saved=r2(c.saved-a);c.debt=r2(c.debt-a);log('Pago de '+c.name+' con su ahorro',a,0);save();
   let note='';const k0=dispK(c);
-  if(k0!==null&&!(c.paidCycle>=k0)){const rem=c.rest&&c.rest.k===k0?c.rest.amt:cycleDue(c,k0);if(rem>0){const nr=r2(rem-a);if(nr<=0){c.paidCycle=k0;c.rest=null;note=' El pago del mes quedó cubierto.';}else{c.rest={k:k0,amt:nr};note=` Faltan ${money(nr)} de la deuda del mes.`;}}}
+  if(k0!==null){
+    if(c.debt<=0){
+      c.pay=c.pay||{};
+      for(let j=k0;j<k0+60;j++){const t=r2(((c.base&&c.base[j])||0)+cycleDue(c,j));if(t>0)c.pay[j]=t;}
+      note=' Todas tus deudas por mes quedaron en $0.';
+    }else if(kn(c,k0)){
+      const before=amtOf(c,k0);applyPay(c,k0,a);const after=amtOf(c,k0);
+      note=after<=0?' El pago del mes quedó cubierto.':` Faltan ${money(after)} de la deuda del mes.`;
+      if(before>0&&a>before)note+=` El excedente de ${money(r2(a-before))} se aplicó a los meses siguientes.`;
+    }
+  }
   save();
   go(to,{},{k:'ok',t:`Pagaste ${money(a)} de ${esc(c.name)} con su ahorro.`+(c.debt>0?` Aún debes ${money(c.debt)}.`:' ¡Tarjeta liquidada!')+note});
 }
@@ -315,11 +332,15 @@ function saveDates(id){
   if(!(ok(cu)&&ok(du))){go('acc',{},{k:'err',t:'Escribe día de corte y día límite entre 1 y 31.'});return;}
   c.cutDay=cu;c.dueDay=du;save();go('acc',{},{k:'ok',t:'Fechas guardadas para '+esc(c.name)+'.'});
 }
-function markPaid(id){const c=S.cards.find(x=>x.id===id);c.paidCycle=dispK(c);c.rest=null;save();go('acc',{},{k:'ok',t:'Listo: el pago del mes de '+esc(c.name)+' quedó marcado como pagado.'});}
+function markPaid(id){
+  const c=S.cards.find(x=>x.id===id),d=dispK(c),m=amtOf(c,d);
+  if(m>0){c.pay=c.pay||{};c.pay[d]=r2((c.pay[d]||0)+m);}
+  c.paidCycle=d;save();go('acc',{},{k:'ok',t:'Listo: el pago del mes de '+esc(c.name)+' quedó marcado como pagado.'});
+}
 function saveRest(id){
   const c=S.cards.find(x=>x.id===id),a=parseFloat($('rst_'+id).value);
   if(!(a>0)){go('acc',{},{k:'err',t:'Escribe cuánto falta pagar. Si ya no falta nada, toca "Ya pagué el mes".'});return;}
-  c.rest={k:dispK(c),amt:r2(a)};save();go('acc',{},{k:'ok',t:`Anotado: faltan ${money(a)} de ${esc(c.name)}.`});
+  const d=dispK(c);c.base=c.base||{};c.base[d]=r2(a-cycleDue(c,d)+((c.pay&&c.pay[d])||0));if(c.paidCycle>=d)c.paidCycle=d-1;save();go('acc',{},{k:'ok',t:`Anotado: faltan ${money(a)} de ${esc(c.name)}.`});
 }
 function assignLegacy(id){
   const c=S.cards.find(x=>x.id===id),a=S.debtSavings;
@@ -347,11 +368,13 @@ function chPin(){
   S.pin=p;save();go('set',{},{k:'ok',t:'NIP actualizado.'});
 }
 const num=v=>{v=Number(v);return isFinite(v)?v:0;};
+const cmap=o=>{const r={};if(o&&typeof o==='object')Object.keys(o).forEach(k=>{if(/^\d+$/.test(k)&&isFinite(Number(o[k])))r[k]=Number(o[k]);});return r;};
+function migrate(){S.cards.forEach(c=>{c.base=c.base||{};c.pay=c.pay||{};if(c.rest&&c.rest.amt>0){c.base[c.rest.k]=r2(c.rest.amt-cycleDue(c,c.rest.k)+(c.pay[c.rest.k]||0));}c.rest=null;});save();}
 function clean(o){
   if(!o||typeof o!=='object'||o.app!=='mi-cajero'||!o.data)throw new Error('formato');
   const d=o.data;
   return {debit:num(d.debit),savings:num(d.savings),debtSavings:num(d.debtSavings),
-    cards:(Array.isArray(d.cards)?d.cards:[]).map(c=>({id:String(c.id||uid()),name:String(c.name||'Tarjeta').slice(0,40),debt:Math.max(0,num(c.debt)),limit:Math.max(0,num(c.limit)),saved:Math.max(0,num(c.saved)),cutDay:Math.min(31,Math.max(0,Math.floor(num(c.cutDay)))),dueDay:Math.min(31,Math.max(0,Math.floor(num(c.dueDay)))),paidCycle:c.paidCycle==null?null:num(c.paidCycle),rest:c.rest&&num(c.rest.amt)>0?{k:num(c.rest.k),amt:num(c.rest.amt)}:null,
+    cards:(Array.isArray(d.cards)?d.cards:[]).map(c=>({id:String(c.id||uid()),name:String(c.name||'Tarjeta').slice(0,40),debt:Math.max(0,num(c.debt)),limit:Math.max(0,num(c.limit)),saved:Math.max(0,num(c.saved)),cutDay:Math.min(31,Math.max(0,Math.floor(num(c.cutDay)))),dueDay:Math.min(31,Math.max(0,Math.floor(num(c.dueDay)))),paidCycle:c.paidCycle==null?null:num(c.paidCycle),rest:c.rest&&num(c.rest.amt)>0?{k:num(c.rest.k),amt:num(c.rest.amt)}:null,base:cmap(c.base),pay:cmap(c.pay),
       buys:(Array.isArray(c.buys)?c.buys:[]).slice(-300).map(b=>({id:String(b.id||uid()),d:/^\d{4}-\d{2}-\d{2}$/.test(b.d)?b.d:iso(todayD()),text:String(b.text||'Compra').slice(0,60),amt:Math.max(0,num(b.amt)),msi:Math.max(0,Math.floor(num(b.msi)))}))})),
     goals:(Array.isArray(d.goals)?d.goals:[]).map(g=>({id:String(g.id||uid()),name:String(g.name||'Objetivo').slice(0,40),target:Math.max(0,num(g.target)),saved:Math.max(0,num(g.saved))})),
     tx:(Array.isArray(d.tx)?d.tx:[]).slice(0,100).map(t=>({d:String(t.d||''),text:String(t.text||'').slice(0,120),amt:num(t.amt),sign:t.sign>0?1:t.sign<0?-1:0}))};
@@ -380,13 +403,13 @@ function importFile(inp){
 function importText(){const t=$('pt').value.trim();if(!t){go('set',{},{k:'err',t:'Pega primero el JSON.'});return;}stage(t);}
 function applyImport(){
   if(!f.pending)return;
-  S=Object.assign(fresh(),f.pending,{pin:S.pin});save();go('set',{},{k:'ok',t:'Respaldo importado correctamente.'});
+  S=Object.assign(fresh(),f.pending,{pin:S.pin});migrate();save();go('set',{},{k:'ok',t:'Respaldo importado correctamente.'});
 }
 function resetAll(){
   if(!f.confirm){go('set',{confirm:true});return;}
   S=fresh();save();pinBuf='';go('pin',{},{k:'ok',t:'Datos borrados. NIP: 1234.'});
 }
-render();
+migrate();render();
 if('serviceWorker' in navigator&&/^https?:/.test(location.protocol)){try{navigator.serviceWorker.register('sw.js').catch(()=>{});}catch(e){}}
 </script>
 </body>
