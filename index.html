@@ -195,7 +195,7 @@ function render(){
   }
   else if(scr==='wd4'){
     const c=S.cards.find(x=>x.id===f.cardId);
-    h=bar('¿Cómo pagarás?',money(f.amount))+M()+`<p>Tarjeta ${esc(c.name)}</p><div class="grid">${[0,3,6,9,12,18,24].map(n=>`<button class="opt" onclick="withdraw('card','${c.id}',${n})">${n?n+' meses sin intereses':'De contado'}${n?`<small>${money(f.amount/n)} al mes</small>`:''}</button>`).join('')}</div><button class="opt back" onclick="go('wd3',f)">Regresar</button>`;
+    h=bar('¿Cómo pagarás?',money(f.amount))+M()+`<p>Tarjeta ${esc(c.name)}</p><div class="grid">${[0,3,4,6,9,12,18,24].map(n=>`<button class="opt" onclick="withdraw('card','${c.id}',${n})">${n?n+' meses sin intereses':'De contado'}${n?`<small>${money(f.amount/n)} al mes</small>`:''}</button>`).join('')}</div><button class="opt back" onclick="go('wd3',f)">Regresar</button>`;
   }
   else if(scr==='stmt'){
     const c=S.cards.find(x=>x.id===f.id),bs=c.buys||[],ks=new Set();
